@@ -21,8 +21,8 @@ class SkillInstaller:
     
     def __init__(self):
         self.skill_dir = Path(__file__).parent.resolve()
-        self.project_root = self.skill_dir.parent.parent.parent
-        self.data_dir = self.project_root / "enterprise-qa-data"
+        # 数据目录在Skill根目录的enterprise-qa-data下
+        self.data_dir = self.skill_dir / "enterprise-qa-data"
         self.db_path = self.data_dir / "enterprise.db"
         self.kb_path = self.data_dir / "knowledge"
         
