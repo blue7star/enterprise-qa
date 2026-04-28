@@ -1,0 +1,12 @@
+# 企业智能问答助手 Skill 依赖
+# Python >= 3.10
+
+# Database
+# (SQLite3 is built-in, no external dependency needed)
+
+# Optional: for enhanced knowledge base search
+# numpy>=1.24.0  # For vector similarity search (optional)
+
+# Testing
+pytest>=7.0.0
+pytest-cov>=4.0.0

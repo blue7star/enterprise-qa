@@ -1,0 +1,32 @@
+# 企业智能问答助手 - 配置文件
+# 此文件应放在 .trae/skills/enterprise-qa/ 目录下
+
+# 数据库配置
+database:
+  type: sqlite
+  # 数据库文件路径，相对于Skill目录
+  path: ../../enterprise-qa-data/enterprise.db
+
+# 知识库配置
+knowledge_base:
+  # 知识库根目录，相对于Skill目录
+  root_path: ../../enterprise-qa-data/knowledge
+  # 索引类型: bm25 (默认) 或 embedding
+  index_type: bm25
+
+# LLM配置（可选）
+llm:
+  # 提供商: openai, dashscope, local
+  provider: openai
+  # API密钥，可通过环境变量设置
+  api_key: ${LLM_API_KEY}
+  # 模型名称
+  model: gpt-4o-mini
+
+# 时区设置
+timezone: Asia/Shanghai
+
+# 日志配置
+logging:
+  level: INFO
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"

@@ -1,0 +1,14 @@
+# Skill 配置文件示例
+
+# 数据库配置
+database:
+  type: sqlite
+  path: ./enterprise-qa-data/enterprise.db
+
+# 知识库配置
+knowledge_base:
+  root_path: ./enterprise-qa-data/knowledge
+  index_type: bm25  # 或 embedding
+
+# 时区设置
+timezone: Asia/Shanghai
