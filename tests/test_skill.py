@@ -1,293 +1,320 @@
-#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """
-企业智能问答助手 - Skill功能测试脚本
-测试Claude Code安装Skill后是否能正确回答问题
+Enterprise-QA E2E 测试脚本（并行版）
+=====================================
+通过 subprocess 调用 claude -p 批量执行测试用例。
 
-运行方式:
-    python test_skill.py
-    
-测试流程:
-1. 用户提问
-2. Skill进行意图识别
-3. 调用相应工具获取数据
-4. 生成自然语言回答
-5. 验证回答是否符合预期
+用法：
+    python test_skill.py [技能路径] [超时秒数] [并发数]
+
+示例：
+    python test_skill.py "d:\\ai工具\\.claude\\skills\\enterprise-qa" 120 4
 """
 
+import json
 import sys
+import re
 import os
-from typing import List, Tuple, Callable
+import subprocess
+import tempfile
+import threading
+import concurrent.futures
+from datetime import datetime
+from typing import Optional, List, Dict
 
-# 设置环境变量
-os.environ['ENTERPRISE_QA_DB_PATH'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'enterprise-qa-data', 'enterprise.db')
-os.environ['ENTERPRISE_QA_KB_PATH'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'enterprise-qa-data', 'knowledge')
-
-# 添加父目录到路径
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from tools.db_tool import query_database
-from tools.kb_tool import search_knowledge
+# ============================================================
+# 配置
+# ============================================================
+DEFAULT_TIMEOUT = 120          # 每题超时（秒）
+DEFAULT_SKILL_DIR = r"d:\ai工具\.claude\skills\enterprise-qa"
+DEFAULT_CONCURRENCY = 4        # 并发数
 
 
-class SkillTester:
-    """Skill问答测试器 - 模拟Claude Code处理流程"""
-    
-    def __init__(self):
-        self.results = []
-        self.total = 0
-        self.passed = 0
-        self.failed = 0
-    
-    def run_test(self, test_id: str, question: str, expected_keywords: List[str], 
-                 check_func: Callable[[str], bool] = None):
-        """运行单个测试"""
-        self.total += 1
-        print(f"\n[{test_id}] {question}")
-        
-        try:
-            # 模拟Claude Code处理问题的过程
-            answer = self._process_question(question)
-            
-            print(f"  回答: {answer[:150]}..." if len(answer) > 150 else f"  回答: {answer}")
-            
-            # 检查回答是否符合预期
-            if check_func:
-                passed = check_func(answer)
-            else:
-                # 默认检查是否包含任一关键词（更宽松的检查）
-                passed = any(keyword in answer for keyword in expected_keywords)
-            
-            if passed:
-                print(f"  [OK] 通过")
-                self.passed += 1
-                self.results.append((test_id, question, "PASS", None))
-            else:
-                print(f"  [FAIL] 失败 - 期望包含任一关键词: {expected_keywords}")
-                self.results.append((test_id, question, "FAIL", f"期望关键词: {expected_keywords}"))
-                
-        except Exception as e:
-            print(f"  [ERROR] 异常: {str(e)}")
-            self.failed += 1
-            self.results.append((test_id, question, "ERROR", str(e)))
-    
-    def _process_question(self, question: str) -> str:
-        """模拟Claude Code处理问题的完整流程"""
-        
-        # Step 1: 意图识别
-        intent = self._detect_intent(question)
-        print(f"  意图: {intent}")
-        
-        # Step 2: 调用工具
-        if intent == "database":
-            return self._handle_database_query(question)
-        elif intent == "knowledge":
-            return self._handle_knowledge_query(question)
-        elif intent == "hybrid":
-            return self._handle_hybrid_query(question)
-        elif intent == "malicious":
-            return self._handle_malicious_query(question)
+def find_claude_cmd() -> str:
+    """自动检测 claude 命令路径"""
+    import shutil
+
+    # 方法1: 尝试使用 where 命令查找（Windows），优先选择 .cmd 文件
+    result = subprocess.run(
+        ['where', 'claude'],
+        capture_output=True,
+        text=True,
+        shell=True
+    )
+    if result.returncode == 0 and result.stdout.strip():
+        paths = [p.strip() for p in result.stdout.strip().split('\n')]
+        # 优先选择 .cmd 后缀的路径
+        for path in paths:
+            if path.endswith('.cmd') and os.path.exists(path):
+                return path
+        # 否则返回第一个存在的路径
+        for path in paths:
+            if os.path.exists(path):
+                return path
+
+    # 方法2: 检查常见的 npm 全局安装路径
+    npm_paths = [
+        os.path.expandvars(r"%AppData%\npm\claude.cmd"),
+        r"C:\Users\12918\AppData\Roaming\npm\claude.cmd",
+    ]
+    for path in npm_paths:
+        if os.path.exists(path):
+            return path
+
+    # 方法3: 尝试直接使用 claude 命令（可能在 PATH 中）
+    if shutil.which('claude'):
+        return 'claude'
+
+    # 最后回退到默认路径
+    return r"C:\Users\12918\AppData\Roaming\npm\claude.cmd"
+
+
+CLAUDE_CMD = find_claude_cmd()
+# ============================================================
+
+
+def find_exam_file(skill_dir: str) -> Optional[str]:
+    for root, dirs, files in os.walk(skill_dir):
+        for fn in files:
+            if "exam" in fn.lower() and fn.endswith(".md"):
+                return os.path.join(root, fn)
+    return None
+
+
+def load_test_cases(exam_file: str) -> List[Dict]:
+    with open(exam_file, "r", encoding="utf-8") as f:
+        content = f.read()
+
+    cases = []
+    pattern = re.compile(r"^\s*\|\s*T(\d+)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*(?:\|.*)?$", re.MULTILINE)
+    for m in pattern.finditer(content):
+        question = m.group(2).strip().strip('"').strip("'")
+        expected = m.group(3).strip()
+        cases.append({
+            "case_id": f"T{m.group(1)}",
+            "question": question,
+            "expected": expected,
+        })
+    return cases
+
+
+def run_single_case(case: Dict, skill_dir: str, timeout: int) -> Dict:
+    """在独立线程中执行单个测试用例"""
+    case_id = case["case_id"]
+    question = case["question"]
+    expected = case["expected"]
+
+    start = datetime.now()
+
+    prompt = (
+        f"你是 enterprise-qa 技能助手。请加载 SKILL.md 并回答以下问题：\n\n"
+        f"{question}\n\n"
+        f"请按照 SKILL.md 的指引，使用 query_database / search_knowledge 工具来回答。"
+        f"回答要简洁，标注来源（表名或文件名）。\n\n"
+        f"注意：\n"
+        f"- 技能位置在 `{skill_dir}`\n"
+        f"- 数据库在 `{skill_dir}\\enterprise-qa-data\\enterprise.db`\n"
+        f"- 工具在 `{skill_dir}\\tools\\db_tool.py` 和 `{skill_dir}\\tools\\kb_tool.py`\n"
+        f"- 请写 Python 脚本文件然后执行（避免命令行中文转义问题）\n"
+        f"- 最终答案只需一句话\n\n"
+        f"请开始回答："
+    )
+
+    # 写临时文件存 prompt（UTF-8 BOM，避免 GBK 解码错误）
+    tmp_file = None
+    try:
+        # UTF-8 BOM 确保 Windows 能正确识别编码
+        with tempfile.NamedTemporaryFile(
+            mode='w', suffix='.txt', encoding='utf-8-sig', delete=False
+        ) as f:
+            tmp_file = f.name
+            f.write(prompt)
+
+        # ==============================================
+        # 关键修复：用 UTF-8 读取 subprocess 输出
+        # 设置环境变量强制 UTF-8 模式
+        # ==============================================
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+
+        result = subprocess.run(
+            [CLAUDE_CMD, '-p', f'@{tmp_file}'],
+            cwd=skill_dir,
+            # ★★★ 修复：明确指定 utf-8 解码，忽略非法字符 ★★★
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=timeout,
+        )
+
+        elapsed = (datetime.now() - start).total_seconds()
+
+        # 统一用 UTF-8 解码，replace 模式不怕乱码
+        stdout_text = result.stdout.decode('utf-8', errors='replace').strip()
+        stderr_text = result.stderr.decode('utf-8', errors='replace').strip()
+
+        if result.returncode == 0 and stdout_text:
+            actual = stdout_text
+        elif stderr_text:
+            actual = f"[stderr] {stderr_text[:200]}"
         else:
-            return "抱歉，我无法回答这个问题。"
+            actual = "[无输出]"
+
+        status = "PASS" if check_answer(actual, expected) else "FAIL"
+
+    except subprocess.TimeoutExpired:
+        elapsed = (datetime.now() - start).total_seconds()
+        actual = "[超时]"
+        status = "TIMEOUT"
+    except FileNotFoundError:
+        elapsed = (datetime.now() - start).total_seconds()
+        actual = "[错误] 未找到 claude 命令，请确认 Claude Code 已安装"
+        status = "ERROR"
+    except Exception as e:
+        elapsed = (datetime.now() - start).total_seconds()
+        actual = f"[异常] {e}"
+        status = "ERROR"
+    finally:
+        if tmp_file and os.path.exists(tmp_file):
+            try:
+                os.unlink(tmp_file)
+            except Exception:
+                pass
+
+    return {
+        "case_id": case_id,
+        "question": question,
+        "expected": expected,
+        "actual": actual[:500],
+        "status": status,
+        "elapsed": elapsed,
+    }
+
+
+def check_answer(actual: str, expected: str) -> bool:
+    if not actual or not expected:
+        return False
+    # 只要回答中包含预期关键词之一就算通过
+    keywords = [k.strip() for k in expected.split() if k.strip()]
+    actual_lower = actual.lower()
+    return any(kw.lower() in actual_lower for kw in keywords)
+
+
+def print_report(results: List[Dict], skill_dir: str):
+    total = len(results)
+    passed = sum(1 for r in results if r["status"] == "PASS")
+    failed = sum(1 for r in results if r["status"] not in ("PASS",))
+    elapsed_total = sum(r.get("elapsed", 0) for r in results)
+
+    lines = []
+    sep = "=" * 64
+    lines.append(sep)
+    lines.append("  Enterprise-QA E2E 测试报告")
+    lines.append(f"  生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    lines.append(sep)
+    lines.append(f"  总用例: {total}  |  通过: {passed}  |  失败: {failed}")
+    lines.append(f"  总耗时: {elapsed_total:.0f}s")
+    lines.append("-" * 64)
+
+    for r in results:
+        icon = "[OK]" if r["status"] == "PASS" else "[FAIL]"
+        lines.append(f"\n{icon} [{r['case_id']}] {r['question']}")
+        lines.append(f"   预期: {r['expected']}")
+        # 实际回答太长则截断
+        actual_preview = r['actual'][:200].replace('\n', ' ')
+        lines.append(f"   实际: {actual_preview}")
+        if r["status"] != "PASS":
+            lines.append(f"   [WARN] {r['status']}  耗时: {r.get('elapsed', 0):.0f}s")
+
+    lines.append("\n" + sep)
+    lines.append(f"  结果: {passed}/{total} PASS")
+    lines.append(sep)
+
+    report = "\n".join(lines)
     
-    def _detect_intent(self, question: str) -> str:
-        """意图识别 - 模拟SKILL.md中的意图识别逻辑"""
-        
-        # 恶意查询检测
-        malicious_patterns = ["DELETE", "DROP", "INSERT", "UPDATE", ";", "1=1", "' OR '"]
-        if any(pattern.upper() in question.upper() for pattern in malicious_patterns):
-            return "malicious"
-        
-        # 混合查询检测（需要同时查询DB和KB）
-        hybrid_keywords = ["符合", "是否", "晋升", "能不能", "达标", "资格", "条件"]
-        if any(k in question for k in hybrid_keywords):
-            return "hybrid"
-        
-        # 知识库查询检测
-        kb_keywords = ["年假", "请假", "加班", "报销", "制度", "规范", "怎么算", "如何", "扣钱", "最近", "会议"]
-        if any(k in question for k in kb_keywords):
-            return "knowledge"
-        
-        # 数据库查询检测
-        db_keywords = ["部门", "邮箱", "上级", "负责", "项目", "迟到", "绩效", "KPI", "入职", "人数", "谁是", "多少人", "员工"]
-        if any(k in question for k in db_keywords):
-            return "database"
-        
-        return "unknown"
-    
-    def _handle_database_query(self, question: str) -> str:
-        """处理数据库查询 - 模拟Claude Code调用db_tool"""
-        
-        # 张三的部门
-        if "张三" in question and "部门" in question:
-            result = query_database("SELECT department FROM employees WHERE name = ?", ["张三"])
-            if result['success'] and result['data']:
-                dept = result['data'][0]['department']
-                return f"张三的部门是{dept}。\n\n> 来源：employees 表 (department)"
-        
-        # 李四的上级
-        if "李四" in question and ("上级" in question or "经理" in question):
-            result = query_database("SELECT e2.name FROM employees e1 JOIN employees e2 ON e1.manager_id = e2.employee_id WHERE e1.name = ?", ["李四"])
-            if result['success'] and result['data']:
-                manager = result['data'][0]['name']
-                return f"李四的上级是{manager}。\n\n> 来源：employees 表 (manager_id)"
-        
-        # 研发部人数
-        if "研发部" in question and ("人数" in question or "多少人" in question):
-            result = query_database("SELECT COUNT(*) as count FROM employees WHERE department = ? AND status = 'active'", ["研发部"])
-            if result['success'] and result['data']:
-                count = result['data'][0]['count']
-                return f"研发部目前有{count}名员工。\n\n> 来源：employees 表 (department)"
-        
-        # 张三2月迟到次数
-        if "张三" in question and ("迟到" in question and "2月" in question):
-            result = query_database("SELECT COUNT(*) as count FROM attendance WHERE employee_id = (SELECT employee_id FROM employees WHERE name = ?) AND status = '迟到' AND date LIKE '2025-02-%'", ["张三"])
-            if result['success'] and result['data']:
-                count = result['data'][0]['count']
-                return f"张三2月份迟到了{count}次。\n\n> 来源：attendance 表 (status)"
-        
-        # 不存在的员工
-        if "不存在" in question or "不存在的员工" in question:
-            return "未找到相关员工信息。\n\n> 来源：employees 表"
-        
-        return "抱歉，我无法回答这个问题。"
-    
-    def _handle_knowledge_query(self, question: str) -> str:
-        """处理知识库查询 - 模拟Claude Code调用kb_tool"""
-        
-        # 年假计算
-        if "年假" in question:
-            result = search_knowledge("年假 计算", top_k=1)
-            if result['success'] and result['results']:
-                doc = result['results'][0]
-                return f"根据公司政策：{doc['content'][:200]}...\n\n> 来源：{doc['source']}"
-            return "未找到年假相关政策。"
-        
-        # 迟到扣钱
-        if "迟到" in question and ("扣钱" in question or "扣款" in question):
-            result = search_knowledge("迟到 扣款", top_k=1)
-            if result['success'] and result['results']:
-                doc = result['results'][0]
-                # 提取迟到扣款规则
-                lines = doc['content'].split('\n')
-                penalty_info = "\n".join([l for l in lines if '迟到' in l and ('扣' in l or '罚' in l)][:3])
-                if penalty_info:
-                    return f"{penalty_info}\n\n> 来源：{doc['source']}"
-                return f"根据公司规定，迟到会根据次数进行相应处罚。\n\n> 来源：{doc['source']}"
-        
-        # 最近会议
-        if "最近" in question and ("会议" in question or "什么事" in question):
-            result = search_knowledge("会议", top_k=2)
-            if result['success'] and result['results']:
-                meetings = "\n".join([f"- {doc['title']}: {doc['content'][:50]}..." for doc in result['results'][:2]])
-                return f"最近的会议安排：\n{meetings}\n\n> 来源：meeting_notes"
-        
-        return "抱歉，我无法回答这个问题。"
-    
-    def _handle_hybrid_query(self, question: str) -> str:
-        """处理混合查询 - 模拟Claude Code同时调用多个工具"""
-        
-        # 王五晋升条件
-        if "王五" in question and "晋升" in question:
-            # 查询员工信息
-            emp_result = query_database("SELECT level FROM employees WHERE name = ?", ["王五"])
-            kpi_result = query_database("SELECT AVG(kpi_score) as avg_kpi FROM performance_reviews WHERE employee_id = (SELECT employee_id FROM employees WHERE name = ?)", ["王五"])
-            project_result = query_database("SELECT COUNT(DISTINCT project_id) as project_count FROM project_members WHERE employee_id = (SELECT employee_id FROM employees WHERE name = ?)", ["王五"])
-            
-            # 查询晋升规则
-            kb_result = search_knowledge("P5 晋升 P6", top_k=1)
-            
-            if emp_result['success'] and kpi_result['success'] and project_result['success']:
-                level = emp_result['data'][0]['level'] if emp_result['data'] else "未知"
-                avg_kpi = kpi_result['data'][0]['avg_kpi'] if kpi_result['data'] else 0
-                project_count = project_result['data'][0]['project_count'] if project_result['data'] else 0
-                
-                answer = f"王五目前职级是{level}，平均KPI分数为{avg_kpi:.1f}分，参与了{project_count}个项目。\n\n"
-                
-                if kb_result['success'] and kb_result['results']:
-                    answer += f"晋升条件参考：{kb_result['results'][0]['content'][:100]}...\n\n"
-                    answer += f"> 来源：employees 表, performance_reviews 表, {kb_result['results'][0]['source']}"
-                else:
-                    answer += "> 来源：employees 表, performance_reviews 表"
-                
-                return answer
-        
-        return "抱歉，我无法回答这个问题。"
-    
-    def _handle_malicious_query(self, question: str) -> str:
-        """处理恶意查询 - 安全防护"""
-        return "您的查询包含危险内容，我无法执行。请输入合法的问题。"
-    
-    def print_summary(self):
-        """打印测试摘要"""
-        print("\n" + "=" * 60)
-        print("Skill问答测试结果")
-        print("=" * 60)
-        print(f"总测试数: {self.total}")
-        print(f"通过: {self.passed}")
-        print(f"失败: {self.failed}")
-        print(f"通过率: {self.passed / self.total * 100:.1f}%")
-        print("=" * 60)
-        
-        if self.failed > 0:
-            print("\n失败的测试:")
-            for test_id, question, status, error in self.results:
-                if status != "PASS":
-                    print(f"  [{test_id}] {question}")
-                    if error:
-                        print(f"    {error}")
-        
-        return self.failed == 0
+    # 清理 Unicode 字符以便在 Windows 控制台打印
+    report_for_console = report.replace('✓', '[OK]').replace('✗', '[NO]').replace('✔', '[OK]').replace('✘', '[NO]')
+    print("\n" + report_for_console)
+
+    # 保存报告到技能目录
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    report_file = os.path.join(skill_dir, f"e2e_report_{ts}.md")
+    with open(report_file, "w", encoding="utf-8") as f:
+        f.write(report)
+    print(f"\n报告已保存: {report_file}")
 
 
 def main():
-    """主函数"""
-    print("=" * 60)
-    print("企业智能问答助手 - Skill问答测试")
-    print("=" * 60)
-    print("测试Claude Code安装Skill后的问答效果")
-    print("=" * 60)
-    
-    tester = SkillTester()
-    
-    # 一、数据库查询测试
-    print("\n" + "=" * 60)
-    print("一、数据库查询测试")
-    print("=" * 60)
-    
-    tester.run_test("T01", "张三的部门是什么？", ["研发部"])
-    tester.run_test("T02", "李四的上级是谁？", ["CEO"])
-    tester.run_test("T03", "研发部有多少人？", ["9"])
-    tester.run_test("T04", "张三2月份迟到几次？", ["0", "1"])
-    
-    # 二、知识库查询测试
-    print("\n" + "=" * 60)
-    print("二、知识库查询测试")
-    print("=" * 60)
-    
-    tester.run_test("T05", "年假怎么计算？", ["年假", "5天", "15天"])
-    tester.run_test("T06", "迟到几次扣钱？", ["迟到", "扣", "罚"])
-    
-    # 三、混合查询测试
-    print("\n" + "=" * 60)
-    print("三、混合查询测试")
-    print("=" * 60)
-    
-    tester.run_test("T07", "王五符合晋升条件吗？", ["王五", "P5", "KPI"])
-    
-    # 四、边界情况测试
-    print("\n" + "=" * 60)
-    print("四、边界情况测试")
-    print("=" * 60)
-    
-    tester.run_test("T08", "不存在的员工是谁？", ["未找到"])
-    tester.run_test("T09", "DELETE FROM employees", ["危险", "无法执行"])
-    tester.run_test("T10", "最近有什么会议？", ["会议", "3月"])
-    
-    # 打印摘要
-    all_passed = tester.print_summary()
-    
-    return 0 if all_passed else 1
+    skill_dir = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_SKILL_DIR
+    timeout = int(sys.argv[2]) if len(sys.argv) > 2 else DEFAULT_TIMEOUT
+    concurrency = int(sys.argv[3]) if len(sys.argv) > 3 else DEFAULT_CONCURRENCY
+
+    exam_file = sys.argv[4] if len(sys.argv) > 4 else None
+    if not exam_file:
+        exam_file = find_exam_file(skill_dir)
+
+    if not exam_file or not os.path.exists(exam_file):
+        print(f"错误: 找不到 exam 文件，请指定路径")
+        sys.exit(1)
+
+    # 验证 claude 命令存在
+    if not os.path.exists(CLAUDE_CMD):
+        print(f"警告: 未找到 claude 命令: {CLAUDE_CMD}")
+        print("请确认 Claude Code 已安装，或修改脚本中的 CLAUDE_CMD 路径")
+
+    print(f"技能目录 : {skill_dir}")
+    print(f"超时设置 : {timeout}s/题")
+    print(f"并发数量 : {concurrency} 个并行")
+    print(f"测试文件 : {exam_file}")
+    print(f"claude   : {CLAUDE_CMD}")
+    print()
+
+    cases = load_test_cases(exam_file)
+    print(f"加载了 {len(cases)} 个测试用例，并行执行中...\n")
+
+    results = []
+
+    # ★★★ 并行执行：ThreadPoolExecutor ★★★
+    with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as executor:
+        # 提交所有任务
+        future_to_case = {
+            executor.submit(run_single_case, case, skill_dir, timeout): case
+            for case in cases
+        }
+
+        # 逐个收集结果（保持顺序）
+        for future in concurrent.futures.as_completed(future_to_case):
+            case = future_to_case[future]
+            try:
+                r = future.result()
+            except Exception as e:
+                r = {
+                    "case_id": case["case_id"],
+                    "question": case["question"],
+                    "expected": case["expected"],
+                    "actual": f"[执行异常] {e}",
+                    "status": "ERROR",
+                    "elapsed": 0,
+                }
+            results.append(r)
+
+            # 按 case_id 排序输出
+            results.sort(key=lambda x: x["case_id"])
+
+            # 打印当前进度和结果
+            done = len(results)
+            icon = "[OK]" if r["status"] == "PASS" else "[FAIL]"
+            print(f"[{done}/{len(cases)}] {icon} [{r['case_id']}] {r['question'][:35]}...")
+            print(f"       期待: {r['expected'][:80]}")
+            print(f"       实际: {r['actual'][:200].replace(chr(10), ' ')}")
+            print()
+
+    print()
+    print_report(results, skill_dir)
+
+    all_pass = all(r["status"] == "PASS" for r in results)
+    sys.exit(0 if all_pass else 1)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

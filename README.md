@@ -23,7 +23,7 @@ cd enterprise-qa
 #### 2. 运行安装脚本
 
 ```bash
-python .trae/skills/enterprise-qa/install.py
+python install.py
 ```
 
 安装脚本会自动完成：
@@ -32,7 +32,6 @@ python .trae/skills/enterprise-qa/install.py
 - ✅ 数据库初始化（从 schema.sql 和 seed_data.sql）
 - ✅ 数据完整性验证
 - ✅ 环境变量配置
-- ✅ 运行 12 个功能测试
 
 #### 3. 在 Claude Code 中使用
 
@@ -43,6 +42,16 @@ python .trae/skills/enterprise-qa/install.py
 /qa "年假怎么计算？"
 "王五符合晋升条件吗？"
 ```
+
+#### 4. 运行端到端测试
+
+在 Claude Code 中输入：
+
+```
+跑一下测试脚本
+```
+
+系统会自动执行端到端测试，验证所有功能是否正常工作。
 
 ### 方式二：手动安装
 
@@ -63,7 +72,7 @@ export ENTERPRISE_QA_KB_PATH="/path/to/enterprise-qa-data/knowledge"
 **配置文件方式：**
 
 ```bash
-cp .trae/skills/enterprise-qa/config.yaml.example .trae/skills/enterprise-qa/config.yaml
+cp config.yaml.example config.yaml
 # 编辑 config.yaml 填写实际路径
 ```
 
@@ -82,7 +91,6 @@ python init_db.py
 #### 4. 验证安装
 
 ```bash
-cd .trae/skills/enterprise-qa
 python tests/test_skill.py
 ```
 
@@ -91,20 +99,20 @@ python tests/test_skill.py
 ```
 enterprise-qa/
 ├── README.md                          # 使用说明
+├── SKILL.md                           # Skill定义文件（Claude Code核心指令）
+├── install.py                         # 安装脚本（自动初始化+验证）
+├── requirements.txt                   # 依赖清单
+├── config.yaml.example                # 配置示例
 ├── enterprise-qa-exam.md              # 考核要求
-├── .trae/
-│   └── skills/
-│       └── enterprise-qa/
-│           ├── SKILL.md               # Skill定义文件（Claude Code核心指令）
-│           ├── install.py             # 安装脚本（自动初始化+验证）
-│           ├── requirements.txt       # 依赖清单
-│           ├── config.yaml.example    # 配置示例
-│           ├── tools/
-│           │   ├── __init__.py
-│           │   ├── db_tool.py         # 数据库查询工具
-│           │   └── kb_tool.py         # 知识库检索工具
-│           └── tests/
-│               └── test_skill.py      # 单元测试（12个用例）
+├── tools/
+│   ├── __init__.py
+│   ├── db_tool.py                     # 数据库查询工具
+│   └── kb_tool.py                     # 知识库检索工具
+├── tests/
+│   ├── test_skill.py                  # 端到端测试（12个用例）
+│   ├── test_tools.py                  # 工具单元测试
+│   ├── run_e2e_test.py                # OpenClaw API测试（备用）
+│   └── E2E_TEST_README.md             # 测试说明
 └── enterprise-qa-data/
     ├── enterprise.db                  # SQLite数据库
     ├── init_db.py / init_db.sh        # 初始化脚本

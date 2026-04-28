@@ -210,10 +210,10 @@ knowledge_base:
         return True
         
     def run_tests(self) -> bool:
-        """运行测试"""
-        self.print_header("运行功能测试")
+        """运行工具测试（不执行Skill端到端测试）"""
+        self.print_header("运行工具测试")
         
-        test_file = self.skill_dir / "tests" / "test_skill.py"
+        test_file = self.skill_dir / "tests" / "test_tools.py"
         if not test_file.exists():
             self.print_error(f"测试文件不存在: {test_file}")
             return False
@@ -231,13 +231,14 @@ knowledge_base:
                 # 统计测试结果
                 output = result.stdout
                 if "全部通过" in output or "测试通过" in output:
-                    self.print_success("所有测试通过")
+                    self.print_success("所有工具测试通过")
+                    self.print_info("Skill端到端测试请运行: python tests/test_skill.py")
                     return True
                 else:
                     self.print_info(output[-500:] if len(output) > 500 else output)
                     return True
             else:
-                self.print_error("测试失败")
+                self.print_error("工具测试失败")
                 print(result.stdout)
                 print(result.stderr)
                 return False

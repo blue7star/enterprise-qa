@@ -1,17 +1,21 @@
 """
-企业智能问答助手 - 测试脚本
-用于验证Skill的各项功能是否正常工作
+企业智能问答助手 - 工具测试脚本
+用于验证数据库和知识库工具的各项功能是否正常工作
 """
 
 import sys
 import os
 
-# 设置环境变量
-os.environ['ENTERPRISE_QA_DB_PATH'] = r'c:\Users\12918\xwechat_files\wxid_zmghr37t4f0a22_63be\msg\file\2026-04\interview-exam\enterprise-qa-data\enterprise.db'
-os.environ['ENTERPRISE_QA_KB_PATH'] = r'c:\Users\12918\xwechat_files\wxid_zmghr37t4f0a22_63be\msg\file\2026-04\interview-exam\enterprise-qa-data\knowledge'
+# 获取测试脚本所在目录
+tests_dir = os.path.dirname(os.path.abspath(__file__))
+skill_dir = os.path.dirname(tests_dir)
+
+# 设置环境变量（使用相对路径，便于移植）
+os.environ['ENTERPRISE_QA_DB_PATH'] = os.path.join(skill_dir, 'enterprise-qa-data', 'enterprise.db')
+os.environ['ENTERPRISE_QA_KB_PATH'] = os.path.join(skill_dir, 'enterprise-qa-data', 'knowledge')
 
 # 添加父目录到路径，以便导入tools模块
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, skill_dir)
 
 # 在导入工具模块之前设置环境变量
 from tools import db_tool, kb_tool
