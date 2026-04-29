@@ -17,7 +17,7 @@ description: "企业智能问答助手。用于回答员工关于组织架构、
 ## 数据源位置
 
 ### 数据库 (SQLite)
-路径：环境变量 `ENTERPRISE_QA_DB_PATH` 或默认 `./enterprise-qa-data/enterprise.db`
+路径：`./enterprise-qa-data/enterprise.db`
 
 **表结构：**
 - `employees` - 员工信息（employee_id, name, department, level, hire_date, manager_id, email, status）
@@ -27,7 +27,7 @@ description: "企业智能问答助手。用于回答员工关于组织架构、
 - `performance_reviews` - 绩效评估（id, employee_id, year, quarter, kpi_score, grade）
 
 ### 知识库 (Markdown 文件)
-路径：环境变量 `ENTERPRISE_QA_KB_PATH` 或默认 `./enterprise-qa-data/knowledge/`
+路径：`./enterprise-qa-data/knowledge/`
 
 - `hr_policies.md` - 考勤、请假、加班政策
 - `promotion_rules.md` - 晋升条件

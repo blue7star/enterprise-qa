@@ -11,18 +11,16 @@
 
 ## 快速开始
 
-### 方式一：Claude Code 安装（推荐）
+### 1. 安装 Skill 到 Claude Code
 
-#### 1. 克隆仓库
+#### 方式一：安装脚本（推荐）
 
 ```bash
+# 克隆仓库
 git clone https://github.com/your-username/enterprise-qa.git
 cd enterprise-qa
-```
 
-#### 2. 运行安装脚本
-
-```bash
+# 运行安装脚本
 python install.py
 ```
 
@@ -31,19 +29,46 @@ python install.py
 - ✅ 依赖验证
 - ✅ 数据库初始化（从 schema.sql 和 seed_data.sql）
 - ✅ 数据完整性验证
-- ✅ 环境变量配置
+- ✅ 自动将 Skill 安装到 Claude Code
+- ✅ 工具功能测试
 
-#### 3. 在 Claude Code 中使用
+#### 方式二：手动安装
+
+```bash
+# 1. 将 SKILL.md 复制到 Claude Code skills 目录
+# Windows:
+copy SKILL.md %USERPROFILE%\.claude\skills\enterprise-qa.md
+
+# Mac/Linux:
+cp SKILL.md ~/.claude/skills/enterprise-qa.md
+
+# 2. 安装依赖
+pip install -r requirements.txt
+
+# 3. 初始化数据库
+cd enterprise-qa-data
+python init_db.py
+```
+
+### 2. 在 Claude Code 中使用
 
 安装成功后，在 Claude Code 中直接提问：
 
 ```
-/enterprise-qa "张三的部门是什么？"
-/qa "年假怎么计算？"
-"王五符合晋升条件吗？"
+张三的部门是什么？
+年假怎么计算？
+王五符合晋升条件吗？
 ```
 
-#### 4. 运行端到端测试
+### 3. 运行测试
+
+#### 工具测试（验证数据库和知识库工具）
+
+```bash
+python tests/test_tools.py
+```
+
+#### 端到端测试（验证 Claude Code + Skill 整体效果）
 
 在 Claude Code 中输入：
 
@@ -51,48 +76,21 @@ python install.py
 跑一下测试脚本
 ```
 
-系统会自动执行端到端测试，验证所有功能是否正常工作。
-
-### 方式二：手动安装
-
-#### 1. 环境要求
-
-- Python 3.10+
-- Claude Code (已安装)
-
-#### 2. 配置数据源
-
-**环境变量方式：**
-
-```bash
-export ENTERPRISE_QA_DB_PATH="/path/to/enterprise-qa-data/enterprise.db"
-export ENTERPRISE_QA_KB_PATH="/path/to/enterprise-qa-data/knowledge"
-```
-
-**配置文件方式：**
-
-```bash
-cp config.yaml.example config.yaml
-# 编辑 config.yaml 填写实际路径
-```
-
-#### 3. 初始化数据库
-
-```bash
-cd enterprise-qa-data
-# Linux/Mac
-chmod +x init_db.sh
-./init_db.sh
-
-# Windows
-python init_db.py
-```
-
-#### 4. 验证安装
+或直接运行脚本（从项目根目录）：
 
 ```bash
 python tests/test_skill.py
 ```
+
+> 注意：如果不在项目根目录，需指定技能路径：
+> ```bash
+> python tests/test_skill.py "C:\path\to\enterprise-qa" 120
+> ```
+
+参数说明：
+- 第1个参数：技能目录路径（默认自动检测）
+- 第2个参数：每题超时秒数（默认120秒）
+- 第3个参数：并发执行数量（默认4）
 
 ## 项目结构
 
@@ -109,10 +107,8 @@ enterprise-qa/
 │   ├── db_tool.py                     # 数据库查询工具
 │   └── kb_tool.py                     # 知识库检索工具
 ├── tests/
-│   ├── test_skill.py                  # 端到端测试（12个用例）
+│   ├── test_skill.py                  # Claude code端到端测试（12个用例）
 │   ├── test_tools.py                  # 工具单元测试
-│   ├── run_e2e_test.py                # OpenClaw API测试（备用）
-│   └── E2E_TEST_README.md             # 测试说明
 └── enterprise-qa-data/
     ├── enterprise.db                  # SQLite数据库
     ├── init_db.py / init_db.sh        # 初始化脚本
@@ -216,8 +212,8 @@ Claude: 王五目前不符合 P5→P6 晋升条件。
 运行测试用例：
 
 ```bash
-cd .trae/skills/enterprise-qa
-python tests/test_skill.py
+python tests/test_skill.py "d:\ai工具\.claude\skills\enterprise-qa" 60
+第一个参数为技能目录 第二个为参数为超时时间s
 ```
 
 测试覆盖：
@@ -241,9 +237,6 @@ python tests/test_skill.py
 # 检查Python版本
 python --version  # 需 3.10+
 
-# 手动运行测试
-python .trae/skills/enterprise-qa/tests/test_skill.py
-```
 
 ### 数据库连接失败
 
